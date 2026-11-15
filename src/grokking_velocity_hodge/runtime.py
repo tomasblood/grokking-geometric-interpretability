@@ -481,7 +481,6 @@ def farthest_point_sample(points: np.ndarray, n: int) -> np.ndarray:
     return np.array(indices, dtype=int)
 
 
-# turns activation velocities into a dg one form before hodge decomp using the diffusion geometry package
 def hodge_decompose_velocity(
     x: np.ndarray,
     velocity: np.ndarray,
@@ -491,15 +490,79 @@ def hodge_decompose_velocity(
     pca_solver: str = "full",
     knn: int = 15,
     n_basis: int = 50,
-) -> dict[str, float]:
+) -> dict[str, float | None]:
+    return hodge_decompose_fields(
+        x,
+        {"raw": velocity},
+        pca_cls,
+        dg_module,
+        pca_dim=pca_dim,
+        pca_solver=pca_solver,
+        knn=knn,
+        n_basis=n_basis,
+    )["raw"]
+
+
+def hodge_decompose_fields(
+    x: np.ndarray,
+    fields: dict[str, np.ndarray],
+    pca_cls,
+    dg_module,
+    pca_dim: int = 10,
+    pca_solver: str = "full",
+    knn: int = 15,
+    n_basis: int = 50,
+    projection_only: bool = False,
+) -> dict[str, dict]:
+    """Compare fields on one source PCA basis and one diffusion geometry.
+
+    Retained displacement energy is Euclidean and is distinct from the
+    measure-weighted one-form energy used for the Hodge fractions.
+    """
     pca = pca_cls(n_components=pca_dim, svd_solver=pca_solver)
     x_red = pca.fit_transform(x)
-    velocity_red = velocity @ pca.components_.T
-    model = dg_module.DiffusionGeometry.from_point_cloud(
-        x_red.astype(np.float64),
-        knn_kernel=knn,
-        n_function_basis=n_basis,
+    retained_variance = float(np.sum(pca.explained_variance_ratio_))
+    model = (
+        None if projection_only else dg_module.DiffusionGeometry.from_point_cloud(
+            x_red.astype(np.float64), knn_kernel=knn, n_function_basis=n_basis,
+        )
     )
+    results = {}
+    try:
+        for name, velocity in fields.items():
+            velocity_red = velocity @ pca.components_.T
+            energy = float(np.sum(velocity**2))
+            projected_energy = float(np.sum(velocity_red**2))
+            result = {
+                "pca_retained_variance": retained_variance,
+                "pca_retained_displacement_energy": projected_energy / energy if energy else None,
+                "displacement_energy": energy,
+                "projected_displacement_energy": projected_energy,
+            }
+            if model is not None:
+                result.update(_decompose_projected_field(model, velocity_red))
+            results[name] = result
+    finally:
+        if model is not None:
+            _release_method_caches(model)
+    return results
+
+
+def _release_method_caches(model) -> None:
+    """Free DiffusionGeometry models retained by class-level lru_cache methods.
+
+    The pinned package decorates instance methods with ``lru_cache(maxsize=None)``,
+    which keeps every model alive (several GB each at PCA-20). Entries are keyed
+    by instance, so clearing them after use does not change any result.
+    """
+    for obj in (model, getattr(model, "cache", None)):
+        for cls in type(obj).__mro__ if obj is not None else ():
+            for attribute in vars(cls).values():
+                if callable(getattr(attribute, "cache_clear", None)):
+                    attribute.cache_clear()
+
+
+def _decompose_projected_field(model, velocity_red: np.ndarray) -> dict[str, float]:
     omega = model.form(velocity_red.astype(np.float64), degree=1)
     exact_f, coexact_g, harmonic_h = omega.hodge_decomposition()
     exact_1 = exact_f.d()

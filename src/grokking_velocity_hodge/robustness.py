@@ -9,7 +9,8 @@ import numpy as np
 from sklearn.decomposition import PCA
 
 from .config import ExperimentConfig
-from .runtime import hodge_decompose_velocity
+from .motion import remove_global_motion
+from .runtime import hodge_decompose_fields
 
 
 def _tuple_env(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
@@ -33,6 +34,7 @@ class HodgeSweepConfig:
     subset_seeds: tuple[int, ...] = (1101, 2202, 3303, 4404)
     pairs_per_phase: int = 3
     include_permutation_null: bool = True
+    include_global_motion_control: bool = False
 
     @classmethod
     def from_environment(cls) -> "HodgeSweepConfig":
@@ -46,6 +48,10 @@ class HodgeSweepConfig:
             include_permutation_null=_bool_env(
                 "GROKKING_HODGE_SWEEP_PERMUTATION_NULL",
                 cls.include_permutation_null,
+            ),
+            include_global_motion_control=_bool_env(
+                "GROKKING_HODGE_SWEEP_GLOBAL_MOTION_CONTROL",
+                cls.include_global_motion_control,
             ),
         )
 
@@ -109,11 +115,32 @@ def _aggregate(records: list[dict]) -> list[dict]:
     for key, rows in grouped.items():
         item = dict(zip(("phase", "pca_dim", "knn", "n_basis", "permuted_correspondence"), key))
         item["n"] = len(rows)
-        for component in ("exact", "coexact", "harmonic"):
-            values = np.asarray([row[component] for row in rows], dtype=float)
-            item[f"mean_{component}"] = float(values.mean())
+        for component in (
+            "exact",
+            "coexact",
+            "harmonic",
+            "pca_retained_variance",
+            "pca_retained_displacement_energy",
+        ):
+            values = np.asarray(
+                [
+                    row[component]
+                    for row in rows
+                    if row.get(component) is not None
+                    and np.isfinite(row[component])
+                    and (component not in {"exact", "coexact", "harmonic"} or row["total_energy"] > 1e-16)
+                ],
+                dtype=float,
+            )
+            item[f"n_{component}"] = len(values)
+            item[f"mean_{component}"] = float(values.mean()) if len(values) == len(rows) else None
+            if not len(values):
+                continue
             item[f"sd_{component}"] = float(values.std(ddof=1)) if len(values) > 1 else 0.0
-        item["mean_coexact_minus_exact"] = item["mean_coexact"] - item["mean_exact"]
+            item[f"min_{component}"] = float(values.min())
+            item[f"max_{component}"] = float(values.max())
+        if item.get("mean_exact") is not None and item.get("mean_coexact") is not None:
+            item["mean_coexact_minus_exact"] = item["mean_coexact"] - item["mean_exact"]
         output.append(item)
     return output
 
@@ -123,6 +150,8 @@ def run_hodge_robustness(
     epochs: list[int],
     experiment: ExperimentConfig,
     sweep: HodgeSweepConfig,
+    *,
+    projection_only: bool = False,
 ) -> dict:
     activation_dir = Path(activation_dir)
     pairs = representative_pairs(
@@ -142,6 +171,7 @@ def run_hodge_robustness(
     subset_size = min(sweep.subset_size, n_points)
     required_epochs = sorted({value for pair in pairs for value in (pair["epoch_a"], pair["epoch_b"])})
     records = []
+    control_records = []
 
     for subset_seed in sweep.subset_seeds:
         rng = np.random.default_rng(subset_seed)
@@ -154,34 +184,39 @@ def run_hodge_robustness(
             for pair in pairs:
                 source = activations[pair["epoch_a"]]
                 destination = activations[pair["epoch_b"]]
-                decomposition = hodge_decompose_velocity(
+                fields = {"raw": destination - source}
+                if sweep.include_permutation_null and setting == baseline:
+                    permutation = rng.permutation(len(destination))
+                    fields["null"] = destination[permutation] - source
+                fits = {}
+                if sweep.include_global_motion_control:
+                    for name, velocity in list(fields.items()):
+                        fields[f"{name}_residual"], fits[name] = remove_global_motion(source, velocity)
+                decompositions = hodge_decompose_fields(
                     source,
-                    destination - source,
+                    fields,
                     PCA,
                     dg,
                     pca_solver=experiment.pca_solver,
+                    projection_only=projection_only,
                     **setting,
                 )
-                records.append(
-                    pair
-                    | setting
-                    | decomposition
-                    | {"subset_seed": subset_seed, "permuted_correspondence": False}
-                )
-
-                if sweep.include_permutation_null and setting == baseline:
-                    permutation = rng.permutation(len(destination))
-                    null = hodge_decompose_velocity(
-                        source,
-                        destination[permutation] - source,
-                        PCA,
-                        dg,
-                        pca_solver=experiment.pca_solver,
-                        **setting,
+                for name in ("raw", "null"):
+                    if name not in fields:
+                        continue
+                    metadata = (
+                        pair
+                        | setting
+                        | {
+                            "subset_seed": subset_seed,
+                            "permuted_correspondence": name == "null",
+                        }
                     )
-                    records.append(
-                        pair | setting | null | {"subset_seed": subset_seed, "permuted_correspondence": True}
-                    )
+                    records.append(metadata | decompositions[name])
+                    if name in fits:
+                        control_records.append(
+                            metadata | decompositions[f"{name}_residual"] | {"global_motion_fit": fits[name]}
+                        )
 
     return {
         "experiment_config": experiment.to_dict(),
@@ -190,4 +225,7 @@ def run_hodge_robustness(
         "pairs": pairs,
         "records": records,
         "aggregate": _aggregate(records),
+        "projection_only": projection_only,
+        "motion_control_records": control_records,
+        "motion_control_aggregate": _aggregate(control_records),
     }

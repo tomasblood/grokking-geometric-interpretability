@@ -68,6 +68,62 @@ from one isolated execution batch; this top-level field is not the setting for
 all records. The per-record `(pca_dim, knn, n_basis)` fields and the top-level
 `settings` array are authoritative, include the `(10, 15, 50)` baseline, and
 are what the reporting code validates and aggregates.
-The permutation null contains 288 paired records: one
-separately drawn destination permutation for each of eight training seeds, four probe subsets,
-and nine checkpoint pairs at the baseline parameter setting.
+The permutation null contains 288 comparisons between observed and shuffled
+fields at the baseline setting. For each probe subset, the random generator
+draws a destination permutation for each of nine checkpoint pairs. The same
+subset generators are reinitialised for each training run, so 36 permutation
+index arrays are reused across eight models. These are not 288 independently
+drawn permutation arrays.
+
+## Probe selection versus analysis defaults
+
+The portable sweep config specifies probe seed 42 for training seed 598 and
+probe seed 43 for the other seven runs. Each of those seven archived training
+records also explicitly records probe seed 43. The reference training record
+omits this field; its probe seed 42 is recorded by the sweep config.
+
+The archived Hodge results instead retain `experiment_config.probe_seed = 42`
+for every run. This is the analysis default, not evidence that the already-saved
+activation probes were generated with that seed. The Hodge analysis loads the
+saved activation arrays; it does not regenerate their original probe sample.
+Its random subsets are a separate operation using the recorded subset seeds.
+The historical JSONs remain unchanged.
+
+Run `python reproducibility/Grokking/Validation/03_verify_probe_provenance.py`
+to check training/sweep agreement and write the compact provenance CSV. This
+audit checks metadata; raw label arrays are not bundled and it does not claim
+to repeat a saved-label verification.
+
+## Manuscript and training provenance
+
+### Activation position
+
+The training script passes two tokens, `[a, b]`, to the model and extracts
+`blocks.0.mlp.hook_post` at `[:, -1, :]`, the final input position. The
+camera-ready PDF calls this the equals-token position, but the code does not
+supply an equals token. The configured context capacity of three does not add
+a token to the two-token input. The archived extraction metadata for the seven
+additional runs also names the final sequence position.
+
+### Historical model seeds
+
+The current training script calls `torch.manual_seed(DATA_SEED)` before model
+construction and records that value in `config.model_seed`. The archived
+training JSONs contain the following discrepancy:
+
+| Run / data seed | Archived model-seed description | Current script |
+|---|---|---|
+| 598, 1001, 2027, 3141, 4096, 8080 | `torch.manual_seed` uses the run's data seed | Agrees |
+| 599 | `torch.manual_seed(598)` | Would use 599 |
+| 777 | `torch.manual_seed(598)` | Would use 777 |
+
+The bundled records do not establish whether the two differing descriptions
+were copied from the reference run or reflect the initialisation actually used.
+The current script cannot resolve that historical question. The paper's claim
+that all eight model initialisations used their respective data seeds therefore
+remains unverified for runs 599 and 777. Resolving this requires execution logs,
+the executed training source, or initial model states for those runs.
+
+Run identifiers, reported statistics, and the original checksummed training JSONs
+are preserved. Recomputing the published aggregates is distinct from verifying
+the historical model initialisations.

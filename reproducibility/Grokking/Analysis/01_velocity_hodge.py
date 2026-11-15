@@ -91,6 +91,8 @@ def main() -> None:
             "harmonic": round(decomp["harmonic"], 4),
             "total_energy": round(decomp["total_energy"], 4),
             "val_acc": round(va, 4),
+            "pca_retained_variance": decomp["pca_retained_variance"],
+            "pca_retained_displacement_energy": decomp["pca_retained_displacement_energy"],
         }
         results.append(rec)
         print(

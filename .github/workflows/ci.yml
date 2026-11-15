@@ -23,6 +23,10 @@ jobs:
         run: python -m compileall -q src reproducibility
       - name: Test numerical and real Hodge calibration paths
         run: python -m unittest discover -s reproducibility/tests -v
+      - name: Rebuild camera-ready controls and audit probe metadata
+        run: |
+          python reproducibility/Grokking/Analysis/14_review_controls_macros.py
+          python reproducibility/Grokking/Validation/03_verify_probe_provenance.py
       - name: Dry-run the analysis pipeline
         env:
           DRY_RUN: "true"

@@ -1,3 +1,4 @@
+import functools
 import json
 import tempfile
 import unittest
@@ -121,7 +122,12 @@ class RuntimeTests(unittest.TestCase):
             def form(self, velocity, degree):
                 self.velocity = velocity
                 self.degree = degree
+                self.cached_operator(1)
                 return Omega(2.0)
+
+            @functools.lru_cache(maxsize=None)
+            def cached_operator(self, degree):
+                return degree
 
         class DiffusionGeometry:
             @staticmethod
@@ -139,6 +145,7 @@ class RuntimeTests(unittest.TestCase):
 
             def fit_transform(self, values):
                 self.components_ = np.eye(values.shape[1])[: self.n_components]
+                self.explained_variance_ratio_ = np.ones(self.n_components) / values.shape[1]
                 return values[:, : self.n_components]
 
         points = np.arange(12.0).reshape(4, 3)
@@ -147,6 +154,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertAlmostEqual(result["coexact"], 1.0 / 6.0)
         self.assertAlmostEqual(result["harmonic"], 1.0 / 6.0)
         self.assertEqual(result["total_energy"], 4.0)
+        self.assertEqual(Model.cached_operator.cache_info().currsize, 0)
 
 
 class SummaryTests(unittest.TestCase):

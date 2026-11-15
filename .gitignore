@@ -22,6 +22,12 @@ scratch_outputs/
 *.ckpt
 *.h5
 /generated/
+/reproducibility/artifacts/review_controls/brief_checks.csv
+/reproducibility/artifacts/review_controls/contrast_summary.csv
+/reproducibility/artifacts/review_controls/macro_values.csv
+/reproducibility/artifacts/review_controls/probe_seed_provenance.csv
+/reproducibility/artifacts/review_controls/reproduction_comparison.csv
+/reproducibility/artifacts/review_controls/seed_contrasts.csv
 figures/grokking*/
 *.aux
 *.bbl
