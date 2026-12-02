@@ -89,7 +89,8 @@ def main() -> None:
         missing = requested.difference({run["key"] for run in runs}).difference(
             {str(run["data_seed"]) for run in runs}
         )
-        assert not missing, f"Unknown seed-sweep run(s): {sorted(missing)}"
+        if missing:
+            raise ValueError(f"Unknown seed-sweep run(s): {sorted(missing)}")
 
     print("Grokking seed-sweep pipeline")
     print(f"Config: {CONFIG_PATH}")
@@ -115,21 +116,22 @@ def main() -> None:
             print("Training would run because activations are incomplete.")
             continue
 
-        assert RUN_TRAINING and run.get("train_if_missing", True), (
-            f"Activation set is incomplete and training is disabled: {status['missing'][:5]}"
-        )
+        if not RUN_TRAINING or not run.get("train_if_missing", True):
+            raise FileNotFoundError(
+                f"Activation set is incomplete and training is disabled: {status['missing'][:5]}"
+            )
 
-        assert not (status["existing_activation_count"] and not run.get("force_retrain", False)), (
-            f"{run['activation_dir']} contains a partial activation set"
-        )
+        if status["existing_activation_count"] and not run.get("force_retrain", False):
+            raise FileExistsError(f"{run['activation_dir']} contains a partial activation set")
 
         params = training_parameters(run, training_defaults)
         run_workspace_notebook(TRAINING_NOTEBOOK, params, timeout_seconds=0, dry_run=False)
 
         status = activation_status(run["activation_dir"], epochs)
-        assert status["complete"], (
-            f"Training finished but activation set is still incomplete: {status['missing'][:5]}"
-        )
+        if not status["complete"]:
+            raise FileNotFoundError(
+                f"Training finished but activation set is still incomplete: {status['missing'][:5]}"
+            )
 
     for run in runs:
         print("=" * 88)
@@ -143,44 +145,47 @@ def main() -> None:
 
     if DRY_RUN:
         print("Dry run complete; summary files were not written.")
-    else:
-        run_summaries = [summarise_seed_run(run, training_defaults) for run in runs]
-        payload = {
-            "config_path": str(CONFIG_PATH),
-            "analysis_tasks": analysis_tasks,
-            "training_defaults": training_defaults,
-            "run_summaries": run_summaries,
-            "aggregate": aggregate_seed_summaries(run_summaries),
-        }
-        written = write_seed_sweep_outputs(CONFIG["summary_dir"], payload)
         print("=" * 88)
-        print("Seed-sweep summary files:")
-        for kind, path in written.items():
-            print(f"{kind}: {path}")
+        print("Grokking seed sweep complete.")
+        return
 
-        hodge_inputs = [
-            {
-                "training_seed": int(run["data_seed"]),
-                "hodge_path": Path(run["output_root"])
-                / "results"
-                / "grokking_hodge_robustness"
-                / "hodge_robustness.json",
-                "training_path": Path(run["activation_dir"]) / "training.json",
-            }
-            for run in runs
-        ]
-        if len(hodge_inputs) == 8:
-            hodge_summary = build_cross_seed_hodge_summary(hodge_inputs)
-            hodge_written = write_cross_seed_hodge_outputs(
-                hodge_summary,
-                Path(CONFIG["summary_dir"]) / "hodge_cross_seed",
-                Path(WORKSPACE_ROOT) / "generated",
-            )
-            print("Cross-seed Hodge outputs:")
-            for kind, path in hodge_written.items():
-                print(f"{kind}: {path}")
-        else:
-            print("Cross-seed Hodge report skipped: the selected run set is not all eight seeds.")
+    run_summaries = [summarise_seed_run(run, training_defaults) for run in runs]
+    payload = {
+        "config_path": str(CONFIG_PATH),
+        "analysis_tasks": analysis_tasks,
+        "training_defaults": training_defaults,
+        "run_summaries": run_summaries,
+        "aggregate": aggregate_seed_summaries(run_summaries),
+    }
+    written = write_seed_sweep_outputs(CONFIG["summary_dir"], payload)
+    print("=" * 88)
+    print("Seed-sweep summary files:")
+    for kind, path in written.items():
+        print(f"{kind}: {path}")
+
+    hodge_inputs = [
+        {
+            "training_seed": int(run["data_seed"]),
+            "hodge_path": Path(run["output_root"])
+            / "results"
+            / "grokking_hodge_robustness"
+            / "hodge_robustness.json",
+            "training_path": Path(run["activation_dir"]) / "training.json",
+        }
+        for run in runs
+    ]
+    if len(hodge_inputs) == 8:
+        hodge_summary = build_cross_seed_hodge_summary(hodge_inputs)
+        hodge_written = write_cross_seed_hodge_outputs(
+            hodge_summary,
+            Path(CONFIG["summary_dir"]) / "hodge_cross_seed",
+            Path(WORKSPACE_ROOT) / "generated",
+        )
+        print("Cross-seed Hodge outputs:")
+        for kind, path in hodge_written.items():
+            print(f"{kind}: {path}")
+    else:
+        print("Cross-seed Hodge report skipped: the selected run set is not all eight seeds.")
 
     print("=" * 88)
     print("Grokking seed sweep complete.")

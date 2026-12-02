@@ -16,7 +16,8 @@ from .summary import effective_dimension, mean_sd, summarise_transition_series
 def _format_config_value(value: str, context: dict[str, str]) -> str:
     value = os.path.expandvars(value)
     missing = [field for _, field, _, _ in string.Formatter().parse(value) if field and field not in context]
-    assert not missing, f"Unknown seed-sweep config placeholder {{{missing[0]}}}"
+    if missing:
+        raise ValueError(f"Unknown seed-sweep config placeholder {{{missing[0]}}}")
     return value.format(**context)
 
 
@@ -202,18 +203,18 @@ def summarise_hodge(output_root: str | Path) -> dict[str, Any]:
     config = ExperimentConfig.from_environment()
     transition = (midpoints >= config.transition_start) & (midpoints <= config.transition_end)
 
-    def transition_mean(key: str) -> float | None:
-        values = np.asarray([row[key] for row in pairs], dtype=float)
-        return float(values[transition].mean()) if transition.any() else None
+    means = {}
+    for component in ("exact", "coexact", "harmonic"):
+        values = np.asarray([row[component] for row in pairs], dtype=float)
+        means[component] = float(values[transition].mean()) if transition.any() else None
 
-    exact = transition_mean("exact")
-    coexact = transition_mean("coexact")
+    exact, coexact = means["exact"], means["coexact"]
     return {
         "available": True,
         "config": data.get("config", {}),
         "transition_mean_exact": exact,
         "transition_mean_coexact": coexact,
-        "transition_mean_harmonic": transition_mean("harmonic"),
+        "transition_mean_harmonic": means["harmonic"],
         "transition_mean_coexact_minus_exact": (
             float(coexact - exact) if coexact is not None and exact is not None else None
         ),

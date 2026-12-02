@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import math
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -133,10 +134,8 @@ def _validate_run(seed: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
     ordinary = [row for row in rows if not bool(row["permuted_correspondence"])]
     null = [row for row in rows if bool(row["permuted_correspondence"])]
     baseline = [row for row in ordinary if _setting(row) == BASELINE_SETTING]
-    settings = {_setting(row) for row in ordinary}
-    records_per_setting = {
-        setting: sum(_setting(row) == setting for row in ordinary) for setting in settings
-    }
+    records_per_setting = Counter(_setting(row) for row in ordinary)
+    settings = set(records_per_setting)
     return {
         "training_seed": seed,
         "records": len(rows),
@@ -185,15 +184,22 @@ def _summarise_convention(
             alignment_threshold=alignment_threshold,
             alignment_offsets=alignment_offsets,
         )
-        labelled = [dict(row, reporting_phase=classify_phase(float(row["midpoint"]), bounds)) for row in rows]
-        ordinary = [row for row in labelled if not bool(row["permuted_correspondence"])]
-        baseline_actual = [row for row in ordinary if _setting(row) == BASELINE_SETTING]
-        baseline_null = [
-            row
-            for row in labelled
-            if bool(row["permuted_correspondence"]) and _setting(row) == BASELINE_SETTING
-        ]
-        settings = sorted({_setting(row) for row in ordinary})
+        groups = defaultdict(list)
+        baseline_actual = []
+        baseline_null = []
+        for row in rows:
+            setting = _setting(row)
+            phase = classify_phase(float(row["midpoint"]), bounds)
+            labelled = dict(row, reporting_phase=phase)
+            if bool(row["permuted_correspondence"]):
+                if setting == BASELINE_SETTING:
+                    baseline_null.append(labelled)
+                continue
+            groups[setting, phase].append(labelled)
+            if setting == BASELINE_SETTING:
+                baseline_actual.append(labelled)
+
+        settings = sorted({setting for setting, _ in groups})
         settings_seen.update(settings)
 
         seed_phase: dict[str, Any] = {
@@ -201,7 +207,7 @@ def _summarise_convention(
             "phase_bounds": bounds,
         }
         for phase in ("pre", "transition", "post"):
-            phase_rows = [row for row in baseline_actual if row["reporting_phase"] == phase]
+            phase_rows = groups[BASELINE_SETTING, phase]
             component_means = {component: _mean(phase_rows, component) for component in COMPONENTS}
             component_means["coexact_minus_exact"] = (
                 component_means["coexact"] - component_means["exact"]
@@ -224,11 +230,8 @@ def _summarise_convention(
         baseline_seed_phase.append(seed_phase)
 
         for setting in settings:
-            setting_rows = [row for row in ordinary if _setting(row) == setting]
-            transition_rows = [
-                row for row in setting_rows if row["reporting_phase"] == "transition"
-            ]
-            post_rows = [row for row in setting_rows if row["reporting_phase"] == "post"]
+            transition_rows = groups[setting, "transition"]
+            post_rows = groups[setting, "post"]
             transition_difference = _mean(transition_rows, "coexact") - _mean(
                 transition_rows, "exact"
             )
@@ -253,25 +256,18 @@ def _summarise_convention(
                 for key, row in actual_by_key.items()
                 if row["reporting_phase"] == phase
             ]
-            permutation_seed_phase.append(
-                {
-                    "training_seed": seed,
-                    "phase": phase,
-                    "paired_permutations": len(keys),
-                    **{
-                        f"actual_minus_null_{component}": float(
-                            np.mean(
-                                [
-                                    float(actual_by_key[key][component])
-                                    - float(null_by_key[key][component])
-                                    for key in keys
-                                ]
-                            )
-                        )
-                        for component in COMPONENTS
-                    },
-                }
-            )
+            effects = {
+                "training_seed": seed,
+                "phase": phase,
+                "paired_permutations": len(keys),
+            }
+            for component in COMPONENTS:
+                differences = [
+                    float(actual_by_key[key][component]) - float(null_by_key[key][component])
+                    for key in keys
+                ]
+                effects[f"actual_minus_null_{component}"] = float(np.mean(differences))
+            permutation_seed_phase.append(effects)
 
     baseline_phase_summary = {}
     for phase in ("pre", "transition", "post"):
