@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import asdict, dataclass
+from itertools import pairwise, product
 from pathlib import Path
 
 import diffusion_geometry as dg
@@ -81,11 +82,13 @@ def representative_pairs(
     pairs_per_phase: int,
 ) -> list[dict]:
     grouped = {"pre": [], "transition": [], "post": []}
-    for epoch_a, epoch_b in zip(epochs[:-1], epochs[1:]):
+    for epoch_a, epoch_b in pairwise(epochs):
         midpoint = (epoch_a + epoch_b) / 2.0
-        phase = (
-            "pre" if midpoint < transition_start else "post" if midpoint > transition_end else "transition"
-        )
+        phase = "transition"
+        if midpoint < transition_start:
+            phase = "pre"
+        elif midpoint > transition_end:
+            phase = "post"
         grouped[phase].append((epoch_a, epoch_b, midpoint))
 
     selected = []
@@ -161,11 +164,7 @@ def run_hodge_robustness(
         sweep.pairs_per_phase,
     )
     settings = one_at_a_time_settings(experiment, sweep)
-    baseline = {
-        "pca_dim": experiment.hodge_pca_dim,
-        "knn": experiment.knn,
-        "n_basis": experiment.hodge_basis,
-    }
+    baseline = settings[0]  # The one-at-a-time grid always starts with the baseline.
 
     n_points = np.load(activation_dir / f"act_{epochs[0]}.npy", mmap_mode="r").shape[0]
     subset_size = min(sweep.subset_size, n_points)
@@ -180,43 +179,43 @@ def run_hodge_robustness(
             epoch: np.load(activation_dir / f"act_{epoch}.npy").astype(np.float64)[subset]
             for epoch in required_epochs
         }
-        for setting in settings:
-            for pair in pairs:
-                source = activations[pair["epoch_a"]]
-                destination = activations[pair["epoch_b"]]
-                fields = {"raw": destination - source}
-                if sweep.include_permutation_null and setting == baseline:
-                    permutation = rng.permutation(len(destination))
-                    fields["null"] = destination[permutation] - source
-                fits = {}
-                if sweep.include_global_motion_control:
-                    for name, velocity in list(fields.items()):
-                        fields[f"{name}_residual"], fits[name] = remove_global_motion(source, velocity)
-                decompositions = hodge_decompose_fields(
-                    source,
-                    fields,
-                    PCA,
-                    dg,
-                    pca_solver=experiment.pca_solver,
-                    projection_only=projection_only,
-                    **setting,
+        for setting, pair in product(settings, pairs):
+            source = activations[pair["epoch_a"]]
+            destination = activations[pair["epoch_b"]]
+            fields = {"raw": destination - source}
+            if sweep.include_permutation_null and setting == baseline:
+                permutation = rng.permutation(len(destination))
+                fields["null"] = destination[permutation] - source
+
+            fits = {}
+            for name, velocity in tuple(fields.items()):
+                if not sweep.include_global_motion_control:
+                    continue
+                residual, fit = remove_global_motion(source, velocity)
+                fields[f"{name}_residual"] = residual
+                fits[name] = fit
+
+            decompositions = hodge_decompose_fields(
+                source,
+                fields,
+                PCA,
+                dg,
+                pca_solver=experiment.pca_solver,
+                projection_only=projection_only,
+                **setting,
+            )
+            metadata = pair | setting | {"subset_seed": subset_seed}
+            records.append(metadata | {"permuted_correspondence": False} | decompositions["raw"])
+            if "null" in fields:
+                records.append(metadata | {"permuted_correspondence": True} | decompositions["null"])
+
+            for name, fit in fits.items():
+                control_records.append(
+                    metadata
+                    | {"permuted_correspondence": name == "null"}
+                    | decompositions[f"{name}_residual"]
+                    | {"global_motion_fit": fit}
                 )
-                for name in ("raw", "null"):
-                    if name not in fields:
-                        continue
-                    metadata = (
-                        pair
-                        | setting
-                        | {
-                            "subset_seed": subset_seed,
-                            "permuted_correspondence": name == "null",
-                        }
-                    )
-                    records.append(metadata | decompositions[name])
-                    if name in fits:
-                        control_records.append(
-                            metadata | decompositions[f"{name}_residual"] | {"global_motion_fit": fits[name]}
-                        )
 
     return {
         "experiment_config": experiment.to_dict(),

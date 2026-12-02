@@ -65,7 +65,10 @@ event-aligned phase summaries, and writes:
 
 The saved inputs comprise eight `hodge_robustness_seed*.json` files, eight
 `training_seed*.json` files, the remote artifact manifest, aggregate source
-summaries, and the synthetic Hodge calibration. The raw activation tensors and
+summaries, and the synthetic Hodge calibration. The two historical summary names
+`cross_seed_summary_8seed.json` and `key_findings_8seed.json` identify identical
+bytes; only the former is stored, and the verifier checks both original manifest
+entries against it. The raw activation tensors and
 model checkpoints are not tracked because of their size; they can be recreated
 by the full workflow below. The derived records are sufficient to audit every
 number in the manuscript's eight-seed Hodge tables and intervals.
@@ -248,7 +251,7 @@ the real Hodge calibration, and a pipeline dry run on every push and pull reques
 - `Analysis/04_resolvent_bw.py`: consecutive global resolvent BW distances.
 - `Analysis/05_heat_kernel.py`: heat-kernel BW distances.
 - `Analysis/07_circular_coords.py`: circular-coordinate recovery.
-- `Analysis/09_probe_subset_robustness.py`: probe-subset robustness.
+- `Analysis/09_probe_subset_robustness.py`: probe-subset robustness; saves `09_probe_subset_robustness.json`.
 - `Analysis/10_event_study.py`: seed-aligned event study.
 - `Analysis/11_hodge_robustness.py`: Hodge parameter, subset, and null checks.
 - `Analysis/12_hodge_cross_seed_summary.py`: eight-seed inference, phase sensitivity, and generated paper tables.

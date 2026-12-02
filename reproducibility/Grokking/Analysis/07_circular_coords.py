@@ -1,7 +1,6 @@
 """Recover circular coordinates from representation geometry."""
 
 import gc
-import json
 
 import diffusion_geometry as dg
 import matplotlib
@@ -212,30 +211,6 @@ def main() -> None:
     print(f"Saved: {FIG_DIR / 'fig_circular_coords.pdf'}")
 
     gc.collect()
-
-    qa_path = OUT_DIR / "circular_results.json"
-    print("json exists", qa_path.exists())
-    print("circular coords figure exists", (FIG_DIR / "fig_circular_coords.pdf").exists())
-    with open(qa_path) as f:
-        qa_rows = json.load(f)
-
-    print("circular rows", len(qa_rows), "expected", len(EPOCHS))
-
-    print(
-        "fourier corr range",
-        min(row["corr_fourier"] for row in qa_rows),
-        max(row["corr_fourier"] for row in qa_rows),
-    )
-    print("dg corr range", min(row["corr_dg"] for row in qa_rows), max(row["corr_dg"] for row in qa_rows))
-
-    best_fourier = max(qa_rows, key=lambda row: row["corr_fourier"])
-    best_dg = max(qa_rows, key=lambda row: row["corr_dg"])
-    print("best fourier", best_fourier["epoch"], best_fourier["corr_fourier"])
-    print("best dg", best_dg["epoch"], best_dg["corr_dg"])
-
-    qa_theta = np.linspace(0.0, 2.0 * np.pi, 64, endpoint=False)
-    print("self circular correlation", circular_correlation(qa_theta, qa_theta))
-    print("shifted circular correlation", circular_correlation(qa_theta, (qa_theta + 0.5) % (2.0 * np.pi)))
 
 
 if __name__ == "__main__":

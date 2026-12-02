@@ -10,7 +10,7 @@ from typing import Iterable
 REPRO_DIR_NAMES = ("reproducibility", "Thesis_Reproducibility_Code")
 
 
-def get_dbutils():
+def get_dbutils_or_none():
     try:
         return dbutils  # type: ignore[name-defined]
     except NameError:
@@ -19,28 +19,27 @@ def get_dbutils():
         from IPython import get_ipython
 
         shell = get_ipython()
-        if shell is not None and "dbutils" in shell.user_ns:
-            return shell.user_ns["dbutils"]
+        return shell.user_ns.get("dbutils") if shell is not None else None
     except Exception:
-        shell = None
-    raise NameError("Databricks dbutils is not available in this execution context")
-
-
-def get_dbutils_or_none():
-    try:
-        return get_dbutils()
-    except NameError:
         return None
 
 
-def widget_or_default(name: str, default: str) -> str:
+def get_dbutils():
+    dbutils_obj = get_dbutils_or_none()
+    if dbutils_obj is None:
+        raise NameError("Databricks dbutils is not available in this execution context")
+    return dbutils_obj
+
+
+def widget_or_default(name: str, default: str = "") -> str:
+    dbutils_obj = get_dbutils_or_none()
+    if dbutils_obj is None:
+        return os.environ.get(name, default)
     try:
-        value = get_dbutils().widgets.get(name)
-        if value not in (None, ""):
-            return value
+        value = dbutils_obj.widgets.get(name)
     except Exception:
-        value = ""
-    return os.environ.get(name, default)
+        value = None
+    return value if value not in (None, "") else os.environ.get(name, default)
 
 
 def bool_widget(name: str, default: bool = False) -> bool:
@@ -84,10 +83,7 @@ def reproduction_code_dir(workspace_root_value: str | None = None) -> str:
 
 
 def _find_repo_root(start: Path) -> Path:
-    for parent in [start, *start.parents]:
-        if (parent / ".git").exists():
-            return parent
-    return Path.cwd()
+    return next((parent for parent in [start, *start.parents] if (parent / ".git").exists()), Path.cwd())
 
 
 def thesis_data_root() -> Path:
@@ -120,7 +116,8 @@ def selected_tasks(tasks: Iterable[PipelineTask], task_filter: str, pipeline_nam
     requested = {item.strip() for item in task_filter.split(",") if item.strip()}
     selected = [task for task in tasks if task.key in requested]
     missing = requested.difference({task.key for task in selected})
-    assert not missing, f"Unknown {pipeline_name} task key(s): {sorted(missing)}"
+    if missing:
+        raise ValueError(f"Unknown {pipeline_name} task key(s): {sorted(missing)}")
     return selected
 
 
@@ -139,7 +136,8 @@ def _notebook_to_local_path(path: str) -> Path:
         stripped = Path(path_text[len("/Workspace/") :])
         candidates.extend([stripped, stripped.with_suffix(".py")])
     matches = [candidate for candidate in candidates if candidate.exists()]
-    assert matches, f"Could not resolve notebook path: {path}"
+    if not matches:
+        raise FileNotFoundError(f"Could not resolve notebook path: {path}")
     return matches[0]
 
 
@@ -172,7 +170,8 @@ def verify_task_outputs(task: PipelineTask, figure_dir: Path, data_root: Path) -
         for filename in task.expected_data_outputs
         if not _resolve_output_path(data_root, filename).exists()
     )
-    assert not (missing), f"{task.key} did not produce expected output(s): {missing}"
+    if missing:
+        raise FileNotFoundError(f"{task.key} did not produce expected output(s): {missing}")
 
 
 def run_workspace_notebook(
@@ -195,37 +194,6 @@ def run_workspace_notebook(
         print(f"Notebook result: {result}")
 
 
-def run_pipeline_task(
-    task: PipelineTask,
-    run_params: dict[str, str],
-    figure_root: Path,
-    figure_subdir: str,
-    data_root: Path,
-    timeout_seconds: int = 0,
-    dry_run: bool = False,
-    verify_outputs: bool = True,
-) -> None:
-    figure_dir = Path(run_params.get("GROKKING_FIGURE_DIR", figure_root / figure_subdir))
-    print("=" * 88)
-    print(f"Task: {task.key}")
-    print(f"Notebook: {task.path}")
-    print(f"Figure folder: {figure_dir}")
-    if task.expected_data_outputs:
-        print(f"Data outputs: {list(task.expected_data_outputs)}")
-    if dry_run:
-        return
-    dbutils_obj = get_dbutils_or_none()
-    if dbutils_obj is None:
-        _run_local_notebook(task.path, run_params)
-        print("Notebook result: OK")
-    else:
-        result = dbutils_obj.notebook.run(task.path, timeout_seconds, run_params)
-        print(f"Notebook result: {result}")
-    if verify_outputs:
-        verify_task_outputs(task, figure_dir, data_root)
-        print("Outputs found.")
-
-
 def run_notebook_pipeline(
     pipeline_name: str,
     tasks: Iterable[PipelineTask],
@@ -243,16 +211,16 @@ def run_notebook_pipeline(
     print(f"Tasks: {[task.key for task in selected]}")
     print(f"Parameters: {run_params}")
     print(f"Dry run: {dry_run}; verify outputs: {verify_outputs}")
+    figure_dir = Path(run_params.get("GROKKING_FIGURE_DIR", figure_root / figure_subdir))
     for task in selected:
-        run_pipeline_task(
-            task,
-            run_params,
-            figure_root,
-            figure_subdir,
-            data_root,
-            timeout_seconds=timeout_seconds,
-            dry_run=dry_run,
-            verify_outputs=verify_outputs,
-        )
+        print(f"Task: {task.key}")
+        print(f"Figure folder: {figure_dir}")
+        if task.expected_data_outputs:
+            print(f"Data outputs: {list(task.expected_data_outputs)}")
+        run_workspace_notebook(task.path, run_params, timeout_seconds=timeout_seconds, dry_run=dry_run)
+        if dry_run or not verify_outputs:
+            continue
+        verify_task_outputs(task, figure_dir, data_root)
+        print("Outputs found.")
     print("=" * 88)
     print(f"{pipeline_name} complete.")

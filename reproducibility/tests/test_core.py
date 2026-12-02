@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
+from sklearn.neighbors import NearestNeighbors
 
 from grokking_velocity_hodge.config import ExperimentConfig
 from grokking_velocity_hodge.pipeline import PipelineTask, verify_task_outputs
@@ -86,6 +87,30 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(eigenvectors.shape, (4, 2))
         self.assertTrue(np.all(eigenvalues >= 0.0))
         self.assertTrue(np.all(eigenvalues <= 2.0 + 1e-12))
+
+    def test_vectorised_laplacian_matches_original(self):
+        rng = np.random.default_rng(17)
+        points = rng.normal(size=(24, 3))
+        points[0] = points[1]
+        for x in (points, points[:1]):
+            for k in (0, 1, 5, 50):
+                with self.subTest(n=len(x), k=k):
+                    n = len(x)
+                    nn = NearestNeighbors(n_neighbors=min(k + 1, n)).fit(x)
+                    distances, indices = nn.kneighbors(x)
+                    weights = np.zeros((n, n))
+                    for i, (row_dist, row_idx) in enumerate(zip(distances, indices)):
+                        for distance, j in zip(row_dist, row_idx):
+                            if i == j:
+                                continue
+                            weight = np.exp(-(distance**2) / (2 * (row_dist[-1] + 1e-10)**2))
+                            weights[i, j] = weights[j, i] = max(weights[i, j], weight)
+                    inv_degree = np.diag(1 / np.sqrt(np.maximum(weights.sum(axis=1), 1e-10)))
+                    expected = np.eye(n) - inv_degree @ weights @ inv_degree
+                    expected = (expected + expected.T) / 2
+                    np.testing.assert_allclose(
+                        build_normalised_laplacian(x, k), expected, rtol=1e-12, atol=1e-12
+                    )
 
     def test_operator_embeddings_preserve_diagonal_case(self):
         eigenvalues = np.array([0.1, 0.2])

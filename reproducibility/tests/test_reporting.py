@@ -57,6 +57,29 @@ class TestEightSeedReporting(unittest.TestCase):
             event["direction_counts"]["seed_setting_shift_toward_exact"]["count"], 56
         )
 
+    def test_regenerated_summary_matches_published_artifact(self) -> None:
+        path = (
+            self.root / "reproducibility" / "artifacts" / "eight_seed_hodge"
+            / "generated" / "cross_seed_hodge_summary.json"
+        )
+        expected = json.loads(path.read_text(encoding="utf-8"))
+        pending = [("phase_conventions", self.summary["phase_conventions"], expected["phase_conventions"])]
+        while pending:
+            key, actual, reference = pending.pop()
+            if isinstance(reference, dict):
+                self.assertEqual(actual.keys(), reference.keys(), key)
+                pending.extend((f"{key}.{name}", actual[name], value) for name, value in reference.items())
+            elif isinstance(reference, list):
+                self.assertEqual(len(actual), len(reference), key)
+                pending.extend(
+                    (f"{key}[{i}]", value, target)
+                    for i, (value, target) in enumerate(zip(actual, reference))
+                )
+            elif isinstance(reference, float):
+                self.assertAlmostEqual(actual, reference, delta=1e-10, msg=key)
+            else:
+                self.assertEqual(actual, reference, key)
+
     def test_config_declares_all_runs_and_hodge_task(self) -> None:
         config_path = self.root / "reproducibility" / "Grokking" / "config" / "seed_sweep.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))

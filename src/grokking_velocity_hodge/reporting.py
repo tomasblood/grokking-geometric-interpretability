@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
 import numpy as np
 from scipy.stats import t
 
+from .provenance import file_sha256
 from .runtime import ensure_dir, write_json
 
 COMPONENTS = ("exact", "coexact", "harmonic")
@@ -30,14 +31,6 @@ EXPECTED_SETTINGS = {
 def _read_json(path: str | Path) -> Any:
     with Path(path).open("r", encoding="utf-8") as handle:
         return json.load(handle)
-
-
-def _sha256(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _mean(rows: Iterable[dict[str, Any]], key: str) -> float:
@@ -133,10 +126,8 @@ def _validate_run(seed: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
     ordinary = [row for row in rows if not bool(row["permuted_correspondence"])]
     null = [row for row in rows if bool(row["permuted_correspondence"])]
     baseline = [row for row in ordinary if _setting(row) == BASELINE_SETTING]
-    settings = {_setting(row) for row in ordinary}
-    records_per_setting = {
-        setting: sum(_setting(row) == setting for row in ordinary) for setting in settings
-    }
+    records_per_setting = Counter(_setting(row) for row in ordinary)
+    settings = set(records_per_setting)
     return {
         "training_seed": seed,
         "records": len(rows),
@@ -185,15 +176,22 @@ def _summarise_convention(
             alignment_threshold=alignment_threshold,
             alignment_offsets=alignment_offsets,
         )
-        labelled = [dict(row, reporting_phase=classify_phase(float(row["midpoint"]), bounds)) for row in rows]
-        ordinary = [row for row in labelled if not bool(row["permuted_correspondence"])]
-        baseline_actual = [row for row in ordinary if _setting(row) == BASELINE_SETTING]
-        baseline_null = [
-            row
-            for row in labelled
-            if bool(row["permuted_correspondence"]) and _setting(row) == BASELINE_SETTING
-        ]
-        settings = sorted({_setting(row) for row in ordinary})
+        groups = defaultdict(list)
+        baseline_actual = []
+        baseline_null = []
+        for row in rows:
+            setting = _setting(row)
+            phase = classify_phase(float(row["midpoint"]), bounds)
+            labelled = dict(row, reporting_phase=phase)
+            if bool(row["permuted_correspondence"]):
+                if setting == BASELINE_SETTING:
+                    baseline_null.append(labelled)
+                continue
+            groups[setting, phase].append(labelled)
+            if setting == BASELINE_SETTING:
+                baseline_actual.append(labelled)
+
+        settings = sorted({setting for setting, _ in groups})
         settings_seen.update(settings)
 
         seed_phase: dict[str, Any] = {
@@ -201,7 +199,7 @@ def _summarise_convention(
             "phase_bounds": bounds,
         }
         for phase in ("pre", "transition", "post"):
-            phase_rows = [row for row in baseline_actual if row["reporting_phase"] == phase]
+            phase_rows = groups[BASELINE_SETTING, phase]
             component_means = {component: _mean(phase_rows, component) for component in COMPONENTS}
             component_means["coexact_minus_exact"] = (
                 component_means["coexact"] - component_means["exact"]
@@ -224,11 +222,8 @@ def _summarise_convention(
         baseline_seed_phase.append(seed_phase)
 
         for setting in settings:
-            setting_rows = [row for row in ordinary if _setting(row) == setting]
-            transition_rows = [
-                row for row in setting_rows if row["reporting_phase"] == "transition"
-            ]
-            post_rows = [row for row in setting_rows if row["reporting_phase"] == "post"]
+            transition_rows = groups[setting, "transition"]
+            post_rows = groups[setting, "post"]
             transition_difference = _mean(transition_rows, "coexact") - _mean(
                 transition_rows, "exact"
             )
@@ -253,25 +248,18 @@ def _summarise_convention(
                 for key, row in actual_by_key.items()
                 if row["reporting_phase"] == phase
             ]
-            permutation_seed_phase.append(
-                {
-                    "training_seed": seed,
-                    "phase": phase,
-                    "paired_permutations": len(keys),
-                    **{
-                        f"actual_minus_null_{component}": float(
-                            np.mean(
-                                [
-                                    float(actual_by_key[key][component])
-                                    - float(null_by_key[key][component])
-                                    for key in keys
-                                ]
-                            )
-                        )
-                        for component in COMPONENTS
-                    },
-                }
-            )
+            effects = {
+                "training_seed": seed,
+                "phase": phase,
+                "paired_permutations": len(keys),
+            }
+            for component in COMPONENTS:
+                differences = [
+                    float(actual_by_key[key][component]) - float(null_by_key[key][component])
+                    for key in keys
+                ]
+                effects[f"actual_minus_null_{component}"] = float(np.mean(differences))
+            permutation_seed_phase.append(effects)
 
     baseline_phase_summary = {}
     for phase in ("pre", "transition", "post"):
@@ -380,12 +368,12 @@ def build_cross_seed_hodge_summary(
             [
                 {
                     "path": hodge_path.name,
-                    "sha256": _sha256(hodge_path),
+                    "sha256": file_sha256(hodge_path),
                     "bytes": hodge_path.stat().st_size,
                 },
                 {
                     "path": training_path.name,
-                    "sha256": _sha256(training_path),
+                    "sha256": file_sha256(training_path),
                     "bytes": training_path.stat().st_size,
                 },
             ]
@@ -623,7 +611,7 @@ def write_cross_seed_hodge_outputs(
     ):
         manifest_name = path.name if path.parent == output_dir else f"generated/{path.name}"
         output_manifest.append(
-            {"path": manifest_name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
+            {"path": manifest_name, "bytes": path.stat().st_size, "sha256": file_sha256(path)}
         )
     manifest_path = write_json(output_dir / "generated_manifest.json", output_manifest)
     return {

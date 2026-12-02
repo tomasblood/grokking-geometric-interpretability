@@ -1,7 +1,7 @@
 """Helpers for auditing cached and freshly reproduced BW series."""
 
 import json
-from hashlib import sha256
+from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
@@ -37,7 +37,8 @@ def verify_diffusion_geometry_provenance() -> dict[str, str]:
 
 
 def file_sha256(path: str | Path) -> str:
-    return sha256(Path(path).read_bytes()).hexdigest()
+    with Path(path).open("rb") as handle:
+        return file_digest(handle, "sha256").hexdigest()
 
 
 def load_bw_series(path: str | Path) -> dict:

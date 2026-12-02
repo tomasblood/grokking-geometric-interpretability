@@ -1,5 +1,4 @@
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +14,9 @@ from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
 from .config import ExperimentConfig
+from .pipeline import get_dbutils_or_none as get_dbutils_or_none
+from .pipeline import thesis_data_root as thesis_root
+from .pipeline import widget_or_default as notebook_param
 
 # --- Plot constants
 
@@ -32,56 +34,6 @@ GROKKING_ALPHA = 0.16
 
 
 # --- Notebook parameters and paths
-
-
-# find databricks helpers when present
-def get_dbutils_or_none():
-    try:
-        return dbutils  # type: ignore[name-defined]
-    except NameError:
-        pass
-    try:
-        from IPython import get_ipython
-
-        shell = get_ipython()
-        if shell is not None and "dbutils" in shell.user_ns:
-            return shell.user_ns["dbutils"]
-    except Exception:
-        shell = None
-    return None
-
-
-# this lets the same notebook use databricks widgets or local env vars
-def notebook_param(name: str, default: str = "") -> str:
-    dbutils_obj = get_dbutils_or_none()
-    if dbutils_obj is not None:
-        try:
-            value = dbutils_obj.widgets.get(name)
-            if value not in (None, ""):
-                return value
-        except Exception:
-            value = ""
-    return os.environ.get(name, default)
-
-
-def _find_repo_root(start):
-    for parent in [start, *start.parents]:
-        if (parent / ".git").exists():
-            return parent
-    return Path.cwd()
-
-
-# this decides where data, results and figures are written
-# it lets the same code run against dbfs or a local root
-def thesis_root() -> Path:
-    override = notebook_param("THESIS_DATA_ROOT", "").strip()
-    if override:
-        return Path(override)
-    if Path("/dbfs").exists():
-        return Path(notebook_param("THESIS_DBFS_ROOT", "/dbfs/FileStore/thesis"))
-    if "__file__" in globals():
-        return _find_repo_root(Path(__file__).resolve())
-    return Path.cwd()
 
 
 def ensure_dir(path):
@@ -237,7 +189,7 @@ def edge_padded_moving_average(values: np.ndarray, window: int = 5) -> np.ndarra
 def real_sqrtm(a: np.ndarray) -> np.ndarray:
     evals, evecs = np.linalg.eigh(a)
     evals = np.maximum(evals, 0.0)
-    return evecs @ np.diag(np.sqrt(evals)) @ evecs.T
+    return (evecs * np.sqrt(evals)) @ evecs.T
 
 
 # bw is always applied after operators are turned into covariance matrices
@@ -259,19 +211,17 @@ def build_normalised_laplacian(x: np.ndarray, k: int = 15) -> np.ndarray:
         raise ValueError("build_normalised_laplacian requires at least one point")
     n_neighbors = min(max(int(k), 0) + 1, n)
     nn = NearestNeighbors(n_neighbors=n_neighbors, algorithm="auto").fit(x)
-    dists, indices = nn.kneighbors(x)
+    distances, indices = nn.kneighbors(x)
+    bandwidth = distances[:, -1:] + 1e-10
+    edge_weights = np.exp(-(distances**2) / (2.0 * bandwidth**2))
+
     weights = np.zeros((n, n))
-    for i in range(n):
-        sigma_i = dists[i, -1] + 1e-10
-        for j_idx in range(n_neighbors):
-            j = indices[i, j_idx]
-            if i != j:
-                d_ij = dists[i, j_idx]
-                w = np.exp(-(d_ij**2) / (2.0 * sigma_i**2))
-                weights[i, j] = max(weights[i, j], w)
-                weights[j, i] = max(weights[j, i], w)
-    d_inv_sqrt = np.diag(1.0 / np.sqrt(np.maximum(weights.sum(axis=1), 1e-10)))
-    laplacian = np.eye(n) - d_inv_sqrt @ weights @ d_inv_sqrt
+    weights[np.arange(n)[:, None], indices] = edge_weights
+    np.fill_diagonal(weights, 0.0)
+    weights = np.maximum(weights, weights.T)
+
+    inverse_degree = 1.0 / np.sqrt(np.maximum(weights.sum(axis=1), 1e-10))
+    laplacian = np.eye(n) - inverse_degree[:, None] * weights * inverse_degree[None, :]
     return 0.5 * (laplacian + laplacian.T)
 
 
@@ -294,7 +244,7 @@ def covariance_in_reference_basis(
 ) -> np.ndarray:
     cov_evals = 1.0 / (np.asarray(evals, dtype=float) + eps)
     change_of_basis = ref_basis.T @ evecs
-    sigma = change_of_basis @ np.diag(cov_evals) @ change_of_basis.T
+    sigma = (change_of_basis * cov_evals) @ change_of_basis.T
     sigma = 0.5 * (sigma + sigma.T)
     if floor > 0:
         sigma = sigma + floor * np.eye(sigma.shape[0])
@@ -310,7 +260,7 @@ def heat_kernel_in_reference_basis(
 ) -> np.ndarray:
     heat_evals = np.exp(-tau * np.asarray(evals, dtype=float))
     change_of_basis = ref_basis.T @ evecs
-    heat = change_of_basis @ np.diag(heat_evals) @ change_of_basis.T
+    heat = (change_of_basis * heat_evals) @ change_of_basis.T
     heat = 0.5 * (heat + heat.T)
     if floor > 0:
         heat = heat + floor * np.eye(heat.shape[0])
