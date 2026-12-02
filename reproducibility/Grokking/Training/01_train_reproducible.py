@@ -30,22 +30,18 @@ def main() -> None:
     FORCE = notebook_param("GROKKING_FORCE", "0").strip().lower() in {"1", "true", "yes"}
 
     default_tmp = Path(tempfile.gettempdir()) / "grokking_acts_v6"
-    TMP_DIR = ensure_dir(Path(notebook_param("GROKKING_TMP_DIR", str(default_tmp))))
+    tmp_root = ensure_dir(Path(notebook_param("GROKKING_TMP_DIR", str(default_tmp))))
     OUT_DIR = ensure_dir(Path(notebook_param("GROKKING_ACTIVATION_DIR", str(GROKKING.activation_dir))))
+    TMP_DIR = Path(tempfile.mkdtemp(prefix=f"seed{DATA_SEED}-", dir=tmp_root))
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
     existing_outputs = list(OUT_DIR.glob("act_*.npy"))
-    assert not (existing_outputs and not FORCE), f"{OUT_DIR} already contains activation snapshots"
+    if existing_outputs and not FORCE:
+        TMP_DIR.rmdir()
+        raise FileExistsError(f"{OUT_DIR} already contains activation snapshots")
     if FORCE:
-        for directory in (OUT_DIR, TMP_DIR):
-            generated = [
-                *directory.glob("act_*.npy"),
-                directory / "gt_labels.npy",
-                directory / "training.json",
-            ]
-            for path in generated:
-                if path.is_file():
-                    path.unlink()
+        for path in [*existing_outputs, OUT_DIR / "gt_labels.npy", OUT_DIR / "training.json"]:
+            path.unlink(missing_ok=True)
 
     print(
         json.dumps(
@@ -145,7 +141,8 @@ def main() -> None:
 
     sample = np.load(TMP_DIR / "act_0.npy")
     expected_shape = (N_SUB, D_MODEL * 4)
-    assert sample.shape == expected_shape, f"Expected {expected_shape}; got {sample.shape}"
+    if sample.shape != expected_shape:
+        raise ValueError(f"Expected {expected_shape}; got {sample.shape}")
 
     training_meta = {
         "config": {
@@ -177,13 +174,16 @@ def main() -> None:
             break
 
     generated_outputs = [
-        *sorted(TMP_DIR.glob("act_*.npy")),
+        *(TMP_DIR / f"act_{epoch}.npy" for epoch in saved_epochs),
         TMP_DIR / "gt_labels.npy",
         TMP_DIR / "training.json",
     ]
     for path in generated_outputs:
-        assert path.is_file(), f"Missing generated training output: {path}"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing generated training output: {path}")
+    for path in generated_outputs:
         shutil.copy2(path, OUT_DIR / path.name)
+    shutil.rmtree(TMP_DIR)
 
     verified = np.load(OUT_DIR / "act_0.npy")
     print(

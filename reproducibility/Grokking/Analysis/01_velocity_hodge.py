@@ -2,6 +2,7 @@
 
 import gc
 import json
+from itertools import pairwise
 
 import diffusion_geometry as dg
 import matplotlib
@@ -56,11 +57,11 @@ def main() -> None:
     # --- Part 1: Hodge fractions across all epochs
 
     results = []
-    for i in range(len(EPOCHS) - 1):
-        ep_a, ep_b = EPOCHS[i], EPOCHS[i + 1]
+    for ep_a, ep_b in pairwise(EPOCHS):
         path_a = ACT_DIR / f"act_{ep_a}.npy"
         path_b = ACT_DIR / f"act_{ep_b}.npy"
-        assert path_a.exists() and path_b.exists(), f"Missing activation pair: {path_a}, {path_b}"
+        if not path_a.exists() or not path_b.exists():
+            raise FileNotFoundError(f"Missing activation pair: {path_a}, {path_b}")
 
         X_a = np.load(path_a).astype(np.float64)
         X_b = np.load(path_b).astype(np.float64)
