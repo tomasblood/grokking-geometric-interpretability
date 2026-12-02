@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
 from collections import Counter, defaultdict
@@ -13,6 +12,7 @@ from typing import Any, Iterable
 import numpy as np
 from scipy.stats import t
 
+from .provenance import file_sha256
 from .runtime import ensure_dir, write_json
 
 COMPONENTS = ("exact", "coexact", "harmonic")
@@ -31,14 +31,6 @@ EXPECTED_SETTINGS = {
 def _read_json(path: str | Path) -> Any:
     with Path(path).open("r", encoding="utf-8") as handle:
         return json.load(handle)
-
-
-def _sha256(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _mean(rows: Iterable[dict[str, Any]], key: str) -> float:
@@ -376,12 +368,12 @@ def build_cross_seed_hodge_summary(
             [
                 {
                     "path": hodge_path.name,
-                    "sha256": _sha256(hodge_path),
+                    "sha256": file_sha256(hodge_path),
                     "bytes": hodge_path.stat().st_size,
                 },
                 {
                     "path": training_path.name,
-                    "sha256": _sha256(training_path),
+                    "sha256": file_sha256(training_path),
                     "bytes": training_path.stat().st_size,
                 },
             ]
@@ -619,7 +611,7 @@ def write_cross_seed_hodge_outputs(
     ):
         manifest_name = path.name if path.parent == output_dir else f"generated/{path.name}"
         output_manifest.append(
-            {"path": manifest_name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
+            {"path": manifest_name, "bytes": path.stat().st_size, "sha256": file_sha256(path)}
         )
     manifest_path = write_json(output_dir / "generated_manifest.json", output_manifest)
     return {

@@ -395,19 +395,6 @@ def main() -> None:
     write_json(out_json, payload)
     print(f"Saved: {out_json}")
 
-    print("json exists", out_json.exists())
-    print("event-study figure exists", (FIG_DIR / "fig_grokking_event_study.pdf").exists())
-
-    print("runs", len(run_metadata), "expected", len(RUNS))
-    print("seeds", [row["seed"] for row in run_metadata])
-
-    for row in run_metadata:
-        print(row["seed"], "t_grok", row["t_grok"])
-
-    for panel in panels:
-        counts = {seed: len(series[0]) for seed, series in panel["series"].items()}
-        print(panel["name"], counts)
-
 
 if __name__ == "__main__":
     main()

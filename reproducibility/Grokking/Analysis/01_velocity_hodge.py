@@ -1,7 +1,6 @@
 """Decompose pointwise representation velocity into Hodge components."""
 
 import gc
-import json
 from itertools import pairwise
 
 import diffusion_geometry as dg
@@ -289,36 +288,6 @@ def main() -> None:
     print(f"Saved: {FIG_DIR / 'fig_dg_velocity_quiver.pdf'}")
 
     gc.collect()
-
-    qa_path = OUT_DIR / "velocity_hodge.json"
-    print("json exists", qa_path.exists())
-    print("hodge figure exists", (FIG_DIR / "fig_dg_velocity_hodge.pdf").exists())
-    print("quiver figure exists", (FIG_DIR / "fig_dg_velocity_quiver.pdf").exists())
-    with open(qa_path) as f:
-        qa_payload = json.load(f)
-
-    print("hodge pairs", len(qa_payload["pairs"]), "expected", len(EPOCHS) - 1)
-
-    print("mean exact", qa_payload["mean_exact"])
-    print("mean coexact", qa_payload["mean_coexact"])
-    print("mean harmonic", qa_payload["mean_harmonic"])
-
-    qa_sums = [row["exact"] + row["coexact"] + row["harmonic"] for row in qa_payload["pairs"]]
-    print("first sums", qa_sums[:5])
-    print("sum range", min(qa_sums), max(qa_sums))
-
-    for row in qa_payload["pairs"]:
-        midpoint = row.get("midpoint", row.get("mid_epoch"))
-        if CONFIG.transition_start <= midpoint <= CONFIG.transition_end:
-            print(row["epoch_a"], row["epoch_b"], row["exact"], row["coexact"], row["harmonic"])
-
-    qa_grid = np.linspace(-1.0, 1.0, 5)
-    qa_points = np.array([[x, y, 0.0] for x in qa_grid for y in qa_grid])
-    qa_velocity = np.tile(np.array([1.0, 0.0, 0.0]), (qa_points.shape[0], 1))
-    qa_hodge = hodge_decompose_velocity(qa_points, qa_velocity, PCA, dg, pca_dim=2, knn=5, n_basis=10)
-    print("known flow exact", qa_hodge["exact"])
-    print("known flow coexact", qa_hodge["coexact"])
-    print("known flow harmonic", qa_hodge["harmonic"])
 
 
 if __name__ == "__main__":

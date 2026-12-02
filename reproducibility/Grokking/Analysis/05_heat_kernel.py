@@ -171,38 +171,6 @@ def main() -> None:
     write_json(out_json, results)
     print(f"Saved: {out_json}")
 
-    print("json exists", out_json.exists())
-    print("heat kernel figure exists", (FIG_DIR / "fig_heat_kernel_bw.pdf").exists())
-
-    print("expected tau", TAU_VALUES)
-    print("tau keys", sorted(bw_series.keys()))
-
-    for tau, rows in bw_series.items():
-        print("tau", tau, "rows", len(rows), "expected", len(valid_epochs) - 1)
-
-    for tau, rows in bw_series.items():
-        distances = np.array([distance for _, distance in rows], dtype=float)
-        print(
-            "tau",
-            tau,
-            "min mean max",
-            float(distances.min()),
-            float(distances.mean()),
-            float(distances.max()),
-        )
-
-    qa_evals = np.array([0.0, 0.5, 1.0])
-    qa_basis = np.eye(3)
-    qa_h1 = heat_kernel_in_reference_basis(qa_evals, qa_basis, qa_basis, tau=1.0)
-    qa_h2 = heat_kernel_in_reference_basis(qa_evals, qa_basis, qa_basis, tau=1.0)
-    print("same spectrum bw", bw_distance(qa_h1, qa_h2))
-    print("heat diagonal", np.diag(qa_h1))
-
-    qa_h_small = heat_kernel_in_reference_basis(qa_evals, qa_basis, qa_basis, tau=0.1)
-    qa_h_large = heat_kernel_in_reference_basis(qa_evals, qa_basis, qa_basis, tau=2.0)
-    print("tau 0.1 diag", np.diag(qa_h_small))
-    print("tau 2.0 diag", np.diag(qa_h_large))
-
 
 if __name__ == "__main__":
     main()

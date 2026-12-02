@@ -23,6 +23,7 @@ from grokking_velocity_hodge.runtime import (
     set_paper_style,
     shade_grokking_window,
 )
+from grokking_velocity_hodge.summary import effective_dimension
 
 
 def main() -> None:
@@ -49,11 +50,7 @@ def main() -> None:
         p = ACT_DIR / f"act_{ep}.npy"
         assert p.exists(), f"Missing required activation snapshot: {p}"
         X = np.load(p).astype(np.float64)
-        cov = np.cov(X.T)
-        ev = np.maximum(np.linalg.eigvalsh(cov), 0)
-        s1, s2 = ev.sum(), (ev**2).sum()
-        d = s1**2 / s2 if s2 > 0 else 0
-        eff_dims.append({"epoch": ep, "d_eff": round(float(d), 2)})
+        eff_dims.append({"epoch": ep, "d_eff": round(effective_dimension(X), 2)})
 
     fig, ax = plt.subplots(figsize=(7.6, 4.2))
     eff_epochs = [r["epoch"] for r in eff_dims]
@@ -97,7 +94,6 @@ def main() -> None:
     gc.collect()
 
     gt = np.load(ACT_DIR / "gt_labels.npy")
-    training = load_training_meta(ACT_DIR)
     val_accs = training.get("val_accs", [])
     saved_epochs = training.get("saved_epochs", training.get("epochs", []))
 
@@ -176,36 +172,6 @@ def main() -> None:
     fig.savefig(FIG_DIR / "fig_pca_grid.png")
     plt.close(fig)
     print("Saved PCA grid")
-
-    print("effective dimension figure exists", (FIG_DIR / "fig_effective_dim.pdf").exists())
-    print("fourier ridge figure exists", (FIG_DIR / "fig_fourier_ridge_pca.pdf").exists())
-    print("pca grid figure exists", (FIG_DIR / "fig_pca_grid.pdf").exists())
-
-    eff_values = np.array([row["d_eff"] for row in eff_dims], dtype=float)
-    print("effective dimension rows", len(eff_dims), "expected", len(EPOCHS))
-    print("first last", eff_dims[0]["d_eff"], eff_dims[-1]["d_eff"])
-    print("range", float(eff_values.min()), float(eff_values.max()))
-
-    ratio = eff_dims[-1]["d_eff"] / eff_dims[0]["d_eff"]
-    min_row = min(eff_dims, key=lambda row: row["d_eff"])
-    print("final over initial", ratio)
-    print("minimum effective dimension", min_row["epoch"], min_row["d_eff"])
-
-    print("best ridge frequency", best_k)
-    print("best ridge r2", best_r2)
-    print("top frequencies", scored_freqs[:5])
-
-    x_first = np.load(ACT_DIR / f"act_{EPOCHS[0]}.npy")
-    x_last = np.load(ACT_DIR / f"act_{EPOCHS[-1]}.npy")
-    print("first activation shape", x_first.shape)
-    print("last activation shape", x_last.shape)
-
-    qa_x = np.array([[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]])
-    qa_cov = np.cov(qa_x.T)
-    qa_eigs = np.linalg.eigvalsh(qa_cov)
-    qa_pr = (qa_eigs.sum() ** 2) / np.sum(qa_eigs**2)
-    print("toy eigenvalues", qa_eigs)
-    print("toy participation ratio", float(qa_pr))
 
 
 if __name__ == "__main__":

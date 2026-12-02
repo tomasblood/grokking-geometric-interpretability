@@ -194,31 +194,6 @@ def run_workspace_notebook(
         print(f"Notebook result: {result}")
 
 
-def run_pipeline_task(
-    task: PipelineTask,
-    run_params: dict[str, str],
-    figure_root: Path,
-    figure_subdir: str,
-    data_root: Path,
-    timeout_seconds: int = 0,
-    dry_run: bool = False,
-    verify_outputs: bool = True,
-) -> None:
-    figure_dir = Path(run_params.get("GROKKING_FIGURE_DIR", figure_root / figure_subdir))
-    print("=" * 88)
-    print(f"Task: {task.key}")
-    print(f"Notebook: {task.path}")
-    print(f"Figure folder: {figure_dir}")
-    if task.expected_data_outputs:
-        print(f"Data outputs: {list(task.expected_data_outputs)}")
-    if dry_run:
-        return
-    run_workspace_notebook(task.path, run_params, timeout_seconds=timeout_seconds)
-    if verify_outputs:
-        verify_task_outputs(task, figure_dir, data_root)
-        print("Outputs found.")
-
-
 def run_notebook_pipeline(
     pipeline_name: str,
     tasks: Iterable[PipelineTask],
@@ -236,16 +211,16 @@ def run_notebook_pipeline(
     print(f"Tasks: {[task.key for task in selected]}")
     print(f"Parameters: {run_params}")
     print(f"Dry run: {dry_run}; verify outputs: {verify_outputs}")
+    figure_dir = Path(run_params.get("GROKKING_FIGURE_DIR", figure_root / figure_subdir))
     for task in selected:
-        run_pipeline_task(
-            task,
-            run_params,
-            figure_root,
-            figure_subdir,
-            data_root,
-            timeout_seconds=timeout_seconds,
-            dry_run=dry_run,
-            verify_outputs=verify_outputs,
-        )
+        print(f"Task: {task.key}")
+        print(f"Figure folder: {figure_dir}")
+        if task.expected_data_outputs:
+            print(f"Data outputs: {list(task.expected_data_outputs)}")
+        run_workspace_notebook(task.path, run_params, timeout_seconds=timeout_seconds, dry_run=dry_run)
+        if dry_run or not verify_outputs:
+            continue
+        verify_task_outputs(task, figure_dir, data_root)
+        print("Outputs found.")
     print("=" * 88)
     print(f"{pipeline_name} complete.")

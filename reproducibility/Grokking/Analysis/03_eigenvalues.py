@@ -134,30 +134,6 @@ def main() -> None:
     print("Saved: fig_eigenvalue_evolution.pdf/.png")
     plt.close(fig)
 
-    for i, ep in enumerate(valid_epochs):
-        gap = all_evals[i, 1] - all_evals[i, 0] if K_SHOW > 1 else 0.0
-        print(
-            f"  epoch {ep:>6d}: lambda_1={all_evals[i, 0]:.4f}, lambda_2={all_evals[i, 1]:.4f}, gap={gap:.4f}"
-        )
-
-    print("eigenvalue figure exists", (FIG_DIR / "fig_eigenvalue_evolution.pdf").exists())
-
-    print("valid epochs", len(valid_epochs), "expected", len(EPOCHS))
-
-    print("spectrum shape", all_evals.shape)
-    print("expected shape", (len(valid_epochs), K_SHOW))
-
-    print("laplacian eigenvalue range", float(np.min(all_evals)), float(np.max(all_evals)))
-    print("covariance eigenvalue range", float(np.min(cov_evals)), float(np.max(cov_evals)))
-
-    print("early eigenvalues", valid_epochs[0], all_evals[0, :5])
-    print("late eigenvalues", valid_epochs[-1], all_evals[-1, :5])
-
-    qa_lam = np.array([0.0, 0.5, 2.0])
-    qa_res = 1.0 / (qa_lam + EPS)
-    print("lambda", qa_lam)
-    print("resolvent", qa_res)
-
 
 if __name__ == "__main__":
     main()

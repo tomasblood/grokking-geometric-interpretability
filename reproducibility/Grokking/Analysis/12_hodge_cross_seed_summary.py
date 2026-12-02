@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 from pathlib import Path
 
+from grokking_velocity_hodge.provenance import file_sha256
 from grokking_velocity_hodge.reporting import (
     build_cross_seed_hodge_summary,
     write_cross_seed_hodge_outputs,
@@ -19,14 +19,6 @@ SEEDS = (598, 599, 777, 1001, 2027, 3141, 4096, 8080)
 
 def repository_root() -> Path:
     return Path(__file__).resolve().parents[3]
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def verify_bundled_manifest(artifact_dir: Path) -> int:
@@ -46,11 +38,14 @@ def verify_bundled_manifest(artifact_dir: Path) -> int:
         else:
             local_name = remote_name
         local_path = artifact_dir / local_name
+        if local_name == "key_findings_8seed.json" and not local_path.exists():
+            # Both remote names have identical hashes in the historical manifest.
+            local_path = artifact_dir / "cross_seed_summary_8seed.json"
         if not local_path.exists():
             raise FileNotFoundError(f"Manifest artifact is missing: {local_path}")
         if local_path.stat().st_size != int(entry["bytes"]):
             raise ValueError(f"Artifact size does not match manifest: {local_path}")
-        if sha256(local_path) != entry["sha256"]:
+        if file_sha256(local_path) != entry["sha256"]:
             raise ValueError(f"Artifact SHA-256 does not match manifest: {local_path}")
     return len(entries)
 
